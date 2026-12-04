@@ -1,4 +1,11 @@
 """
+    flat_norm(x) -> Real
+
+Euclidean norm of a vector of `SVector`s, taken over all their components.
+"""
+flat_norm(x) = sqrt(sum(xi -> sum(abs2, xi), x))
+
+"""
     fire_minimize!(state, params; kwargs...) -> (energy, converged)
 
 Minimize the potential energy in place with the Fast Inertial Relaxation Engine (FIRE).
@@ -49,7 +56,7 @@ function fire_minimize!(
         compute_forces!(state, potential)
         energy = state.energy
 
-        F_norm = sqrt(sum(f -> sum(abs2, f), forces))
+        F_norm = flat_norm(forces)
 
         if step % 100 == 0
             print_fnorm = F_norm / sqrt(ndof)
@@ -68,7 +75,7 @@ function fire_minimize!(
 
         P = sum(i -> dot(v[i], forces[i]), eachindex(v, forces))
 
-        v_norm = sqrt(sum(vi -> sum(abs2, vi), v))
+        v_norm = flat_norm(v)
         if v_norm > 0 && F_norm > 0
             scale = α * (v_norm / F_norm)
             @inbounds for i in eachindex(v, forces)
@@ -97,7 +104,7 @@ function fire_minimize!(
     update!(neighbors, positions, images)
     compute_forces!(state, potential)
     build!(neighbors, positions, images)
-    F_norm = sqrt(sum(f -> sum(abs2, f), forces)) / sqrt(ndof)
+    F_norm = flat_norm(forces) / sqrt(ndof)
 
     @warn "FIRE did not converge after $(max_steps) steps; final F_norm = $(F_norm)"
 
