@@ -22,25 +22,6 @@ function total_energy(
     return energy
 end
 
-function make_state(
-    positions, unitcell, potential, cutoff; diameters=ones(length(positions))
-)
-    D = size(unitcell, 1)
-    params = Parameters(1.0, length(positions), 0.005, potential)
-    state = quiet() do
-        return initialize_state(
-            params,
-            mktempdir();
-            dimension=D,
-            cutoff=cutoff,
-            unitcell=unitcell,
-            positions=positions,
-            diameters=diameters,
-        )
-    end
-    return state, params
-end
-
 function reference_hessian(state, potential)
     D = state.dimension
     x = reduce(vcat, Vector.(state.positions))

@@ -42,6 +42,15 @@ function fcc_positions(ncell, rho)
     return positions, a * ncell
 end
 
+"Triangular lattice of `nx × 2ny` sites with spacing `a`; returns positions and box matrix."
+function triangular_positions(nx, ny; a=1.12)
+    positions = [
+        SVector(a * (i + 0.5 * (j % 2)), a * sqrt(3) / 2 * j) for i in 0:(nx - 1) for
+        j in 0:(2ny - 1)
+    ]
+    return positions, SMatrix{2,2}([nx * a 0.0; 0.0 2ny * a * sqrt(3) / 2])
+end
+
 "Energy, virial and forces summed over every periodic image within `cutoff` (O(N² Kᴰ))."
 function brute_force(positions, diameters, unitcell, potential, cutoff; K=2)
     D = length(first(positions))
@@ -113,6 +122,31 @@ function lj_state(
         )
     end
     return state, params, L
+end
+
+"State with unit density and time step 0.005 for the given configuration and potential."
+function make_state(
+    positions, unitcell, potential, cutoff; diameters=ones(length(positions))
+)
+    D = size(unitcell, 1)
+    params = Parameters(1.0, length(positions), 0.005, potential)
+    state = quiet() do
+        return initialize_state(
+            params,
+            mktempdir();
+            dimension=D,
+            cutoff=cutoff,
+            unitcell=unitcell,
+            positions=positions,
+            diameters=diameters,
+        )
+    end
+    return state, params
+end
+
+"Positions with the periodic images added back, so they are continuous along a trajectory."
+function unwrapped_positions(state)
+    return [x + state.unitcell * n for (x, n) in zip(state.positions, state.images)]
 end
 
 "Run `f` with logging disabled."

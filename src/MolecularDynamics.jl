@@ -39,5 +39,6 @@ export wrapped_positions
 export hessian, normal_modes, lowest_modes, participation_ratio
 
 public Potential, evaluate, evaluate_r2
+public fire_minimize!, cg_minimize!, sd_minimize!
 
 end

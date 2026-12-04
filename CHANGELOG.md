@@ -3,6 +3,19 @@
 Notable changes between versions of MolecularDynamics.jl. Versions follow semantic
 versioning; while the version is below 1.0, a minor version (0.x) may break the API.
 
+## [Unreleased]
+
+### Added
+
+- Polak–Ribière conjugate gradient and steepest descent minimizers: `minimize!(...;
+  method=:CG)` and `method=:SD`, or `cg_minimize!` and `sd_minimize!` directly, with the
+  same contract as `fire_minimize!`. Each iteration searches along one direction for a
+  step that satisfies the strong Wolfe conditions; where energy differences are below
+  rounding noise, near convergence, the slope alone decides. No particle moves farther
+  than `max_displacement` (default `0.1`) in one iteration. Unlike FIRE they have no
+  inertia: only a step within that reach can cross a barrier into another basin.
+- `fire_minimize!`, `cg_minimize!` and `sd_minimize!` are declared `public`.
+
 ## [0.9.0] - 2026-10-01
 
 ### Upgrading from 0.8

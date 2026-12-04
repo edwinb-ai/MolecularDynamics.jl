@@ -233,7 +233,7 @@ ones. See `examples/vibrational_modes.jl`.
 - Initial configurations can be random, read from an extended XYZ file (`from_file`), or given directly with the `positions`, `diameters` and `unitcell` keywords of `initialize_state`. Random configurations are packed (removing overlaps) using [Packmol.jl](https://github.com/m3g/Packmol.jl).
 - Configurations (`init.xyz`, `final.xyz`, `minimized.xyz`) are saved in extended XYZ format, readable by OVITO and ASE; 2D systems are written with `z = 0` and `pbc="T T F"`. Trajectories and snapshots are saved in the LAMMPS dump format, whatever their file name, and can be compressed with `zstd` after the full trajectory has been written.
     - The LAMMPS dumps include the unwrapped coordinates of the particles, which are useful for the analysis of dynamical properties.
-- The configuration can be minimized to a local energy minimum with the fast inertial relaxation engine (FIRE) algorithm.
+- The configuration can be minimized to a local energy minimum (its inherent structure) with `minimize!`, using the fast inertial relaxation engine (`method=:FIRE`, the default), Polak–Ribière conjugate gradient (`method=:CG`) or steepest descent (`method=:SD`). FIRE has inertia and can coast over low barriers into a neighboring minimum; conjugate gradient and steepest descent have none, and move no particle farther than `max_displacement` (default `0.1`) in one iteration. Steepest descent with a small `max_displacement` stays close to the path of steepest descent, the reference for which basin a configuration belongs to.
 
 ## Changes between versions
 
