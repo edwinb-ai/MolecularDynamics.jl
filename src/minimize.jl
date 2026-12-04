@@ -250,8 +250,9 @@ convergence the slope alone decides.
 No particle moves farther than `max_move`; a step at that cap that still descends is
 accepted. The first trial is the Newton step for the `curvature` (`d̂ᵀ H d̂`) found along the
 previous direction; secant steps on the slope refine it. Returns the curvature along `d`
-and whether a step was found within `MAX_TRIALS` trials; if not, `state` is left at the
-longest step known to satisfy the sufficient decrease condition, possibly zero.
+and whether a step was found within `MAX_TRIALS` trials. If none was, it returns the
+`curvature` given and leaves `state` at the longest step known to satisfy the sufficient
+decrease condition, possibly zero.
 """
 function line_search!(
     state::SimulationState{D,T}, potential, d, max_move, curvature
