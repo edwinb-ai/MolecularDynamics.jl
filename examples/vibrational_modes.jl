@@ -14,8 +14,11 @@ struct PseudoSS <: Potential end
 # `r::Real` (not `r::Float64`) lets ForwardDiff differentiate the energy for the Hessian
 function evaluate(::PseudoSS, r::Real, sigma1::Real, sigma2::Real)
     (k, delta) = (10.0, 1.35)
-    uij = (sigma1 / r)^14 + 0.5 - 0.5 * tanh(k * (r - delta))
-    fij = 14.0 * (sigma1 / r)^14 / r + 0.5 * k * sech(k * (r - delta))^2
+    s14 = (sigma1 / r)^14
+    t = tanh(k * (r - delta))
+    uij = s14 + 0.5 * (1 - t)
+    # sech² = (1 - tanh)(1 + tanh) reuses t instead of a second transcendental call
+    fij = 14.0 * s14 / r + 0.5 * k * (1 - t) * (1 + t)
     return uij, fij
 end
 
