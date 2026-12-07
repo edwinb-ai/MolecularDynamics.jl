@@ -3,6 +3,39 @@
 Notable changes between versions of MolecularDynamics.jl. Versions follow semantic
 versioning; while the version is below 1.0, a minor version (0.x) may break the API.
 
+## [Unreleased]
+
+### Upgrading from 0.11
+
+- `fire_minimize!`, and `minimize!` with `method=:FIRE`, now run FIRE 2.0. Every FIRE
+  trajectory changes, so minimized configurations can differ from those of 0.11, even with
+  the old parameters.
+- Passing only `dt_initial` now also sets `dt_max` to ten times `dt_initial`. Pass
+  `dt_max` explicitly to keep another ratio. With the default `dt_initial = 0.01`, nothing
+  changes.
+
+### Changed
+
+- FIRE is now FIRE 2.0 (Guénolé et al., Comput. Mater. Sci. 175, 109584 (2020)). FIRE
+  until 0.11 measured the power `P = F ⋅ v` after the velocity kick, which hid every
+  overshoot. FIRE then never reset, kept growing its time step, and diverged on steep
+  potentials at its default time steps (#7). Now:
+  - `P` is measured with the velocity that brought the system to its position, before
+    the kick.
+  - When `P ≤ 0`, the system moves back half a step (`halfstepback=true`). The reset step
+    also moves, instead of spending a force evaluation without moving.
+  - The time step can shrink down to `dt_min` (default `0.02dt_initial`) instead of
+    stopping at `dt_initial`.
+  - Before step `Nmin`, `P ≤ 0` leaves the time step and the mixing parameter unchanged
+    (`initialdelay=true`).
+  - FIRE stops with a warning after more than `max_uphill` (default 2000) consecutive
+    steps with `P ≤ 0`.
+- The FIRE defaults are those of FIRE 2.0 in LAMMPS:
+  - `alpha0=0.25` (was 0.1), `f_inc=1.1` (was 1.2), `f_dec=0.5` (was 0.2) and
+    `Nmin=20` (was 5);
+  - `dt_max=10dt_initial` (was a fixed 0.1);
+  - new keywords `dt_min`, `f_alpha`, `initialdelay`, `halfstepback` and `max_uphill`.
+
 ## [0.11.2] - 2026-12-07
 
 No changes to the package. The repository now ignores a local `references/` directory.

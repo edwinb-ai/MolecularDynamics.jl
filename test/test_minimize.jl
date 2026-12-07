@@ -14,6 +14,25 @@ function triangular_lj_state(; jitter=0.1, seed=1)
     return make_state(positions, unitcell, LennardJones(; r_cut=2.5, force_shift=true), 2.5)
 end
 
+"""
+Thermal 2D configuration of the steep core-softened potential: a triangular lattice of 80
+particles after 2000 NVT steps at T = 0.16, with seeded random numbers.
+"""
+function thermal_core_softened_state(seed)
+    (lattice, unitcell) = triangular_positions(8, 5; a=1.1)
+    potential = Smoothed(CoreSoftened(); r_on=1.8, r_cut=2.0)
+    (state, params) = make_state(lattice, unitcell, potential, 2.0)
+    params = Parameters(params.ρ, params.n_particles, 0.005, potential)
+    state.rng = Xoshiro(seed)
+    state.velocities = initialize_velocities(0.16, Xoshiro(seed), params.n_particles, 2)
+    quiet() do
+        redirect_stdout(devnull) do
+            run_simulation!(state, params, NVT(0.16, 0.1), 2000, 10^9, mktempdir())
+        end
+    end
+    return state, params
+end
+
 const LINE_MINIMIZERS = (MD.cg_minimize!, MD.sd_minimize!)
 
 @testset "Energy minimization" begin
@@ -100,7 +119,9 @@ const LINE_MINIMIZERS = (MD.cg_minimize!, MD.sd_minimize!)
         @test isfinite(energy)
     end
 
-    @testset "$minimize allocates nothing per iteration" for minimize in LINE_MINIMIZERS
+    @testset "$minimize allocates nothing per iteration" for minimize in (
+        MD.fire_minimize!, LINE_MINIMIZERS...
+    )
         # Nearly minimized, so the neighbor list is not rebuilt, and tol is out of reach
         function allocations(max_steps)
             (state, params, _) = lj_state(3; jitter=1e-3, seed=7)
@@ -149,5 +170,42 @@ const LINE_MINIMIZERS = (MD.cg_minimize!, MD.sd_minimize!)
         )
         @test !converged
         @test all(x -> all(isfinite, x), state.positions)
+    end
+
+    @testset "FIRE converges on a steep potential at its default time steps" begin
+        # FIRE before 2.0 measured the power after the velocity kick, missed every
+        # overshoot and diverged on all three configurations (issue #7)
+        for seed in 1:3
+            (state, params) = thermal_core_softened_state(seed)
+            (E_cg, _) = quiet(() -> MD.cg_minimize!(deepcopy(state), params; tol=1e-10))
+            (energy, converged) = quiet(() -> MD.fire_minimize!(state, params; tol=1e-10))
+            @test converged
+            @test rms_force(state) < 1e-10
+            @test energy ≈ E_cg rtol = 1e-10
+        end
+    end
+
+    @testset "FIRE with halfstepback = $back" for back in (true, false)
+        @testset "and initialdelay = $delay" for delay in (true, false)
+            (state, params, _) = lj_state(3; jitter=0.1, seed=7)
+            (E_cg, _) = quiet(() -> MD.cg_minimize!(deepcopy(state), params; tol=1e-10))
+            (energy, converged) = quiet() do
+                MD.fire_minimize!(
+                    state, params; tol=1e-10, halfstepback=back, initialdelay=delay
+                )
+            end
+            @test converged
+            @test energy ≈ E_cg rtol = 1e-10
+        end
+    end
+
+    @testset "FIRE stops after max_uphill steps with P ≤ 0" begin
+        # The first step starts at rest, so its power is zero
+        (state, params, _) = lj_state(3; jitter=0.1, seed=7)
+        (energy, converged) = @test_logs (:warn, r"after 0 steps \(P ≤ 0 for more than 0") MD.fire_minimize!(
+            state, params; max_uphill=0
+        )
+        @test !converged
+        @test isfinite(energy)
     end
 end
