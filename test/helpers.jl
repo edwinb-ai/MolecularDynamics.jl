@@ -21,8 +21,10 @@ evaluate(::Ideal, r::Real, s1::Real, s2::Real) = (0.0, 0.0)
 struct CoreSoftened <: Potential end
 function evaluate(::CoreSoftened, r::Real, s1::Real, s2::Real)
     (k, δ) = (10.0, 1.35)
-    u = (s1 / r)^14 + 0.5 - 0.5 * tanh(k * (r - δ))
-    f = 14 * (s1 / r)^14 / r + 0.5 * k * sech(k * (r - δ))^2
+    s14 = (s1 / r)^14
+    t = tanh(k * (r - δ))
+    u = s14 + 0.5 * (1 - t)
+    f = 14 * s14 / r + 0.5 * k * (1 - t) * (1 + t)
     return u, f
 end
 
