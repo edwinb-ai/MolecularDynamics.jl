@@ -8,21 +8,41 @@ flat_norm(x) = sqrt(sum(xi -> sum(abs2, xi), x))
 """
     fire_minimize!(state, params; kwargs...) -> (energy, converged)
 
-Minimize the potential energy in place with the Fast Inertial Relaxation Engine (FIRE).
-Converges when the root mean square force per degree of freedom drops below `tol`.
+Minimize the potential energy in place with FIRE 2.0, the fast inertial relaxation engine
+of Guénolé et al., Comput. Mater. Sci. 175, 109584 (2020), a revision of Bitzek et al.,
+Phys. Rev. Lett. 97, 170201 (2006). Converges when the root mean square force per degree
+of freedom drops below `tol`.
 
-Returns `converged = false` with a warning when it runs out of steps or diverges: when the
-energy or a force is not finite, or when the next step would move a particle farther than
-the box height (the shortest distance between opposite faces). It then stops before that
-step, so the positions stay finite. If it diverges, shorten `dt_initial` and `dt_max`.
+Each step first takes the power `P = F ⋅ v` of the velocity that brought the system to its
+current position. While `P > 0` the system moves downhill: after more than `Nmin` such
+steps in a row, every step makes the time step `f_inc` times longer, up to `dt_max`, and
+the mixing parameter `α` `f_alpha` times smaller. When `P ≤ 0` the system has gone uphill:
+the time step becomes `f_dec` times shorter (unless that would take it below `dt_min`),
+`α` returns to `alpha0`, the system moves back half a step (with `halfstepback`) and the
+velocities are set to zero. Then comes a semi-implicit Euler step with mixing:
+`v += dt F`, then `v = (1 - α) v + α |v| F̂`, then `x += dt v`.
+
+Returns `converged = false` with a warning when it runs out of steps, when `P ≤ 0` for
+more than `max_uphill` steps in a row, or when it diverges: when the energy or a force is
+not finite, or when the next step would move a particle farther than the box height (the
+shortest distance between opposite faces). It then stops before that step, so the
+positions stay finite. If it diverges, shorten `dt_initial` and `dt_max`.
 
 # Keyword arguments
+The defaults are those of FIRE 2.0 in LAMMPS.
 - `max_steps=10000`: maximum number of FIRE steps.
 - `tol=1e-6`: convergence tolerance for the root mean square force.
-- `dt_initial=0.01`, `dt_max=0.1`: initial and maximum time step.
-- `alpha0=0.1`: initial velocity mixing parameter.
-- `f_inc=1.2`, `f_dec=0.2`: time step increase and decrease factors.
-- `Nmin=5`: number of downhill steps before the time step may grow.
+- `dt_initial=0.01`: initial time step; the time step of the molecular dynamics is a good
+  choice.
+- `dt_max=10dt_initial`, `dt_min=0.02dt_initial`: longest and shortest time step.
+- `alpha0=0.25`: initial mixing parameter.
+- `f_inc=1.1`, `f_dec=0.5`: time step increase and decrease factors.
+- `f_alpha=0.99`: decrease factor of the mixing parameter.
+- `Nmin=20`: number of downhill steps before the time step may grow.
+- `initialdelay=true`: before step `Nmin`, `P ≤ 0` leaves the time step and the mixing
+  parameter unchanged.
+- `halfstepback=true`: when `P ≤ 0`, move back half a step before stopping.
+- `max_uphill=2000`: stop after more than this many consecutive steps with `P ≤ 0`.
 - `dimension`: ignored, kept for compatibility (the state knows its dimension).
 """
 function fire_minimize!(
@@ -32,30 +52,30 @@ function fire_minimize!(
     max_steps::Int=10000,
     tol::Float64=1e-6,
     dt_initial::Float64=0.01,
-    dt_max::Float64=0.1,
-    alpha0::Float64=0.1,
-    f_inc::Float64=1.2,
-    f_dec::Float64=0.2,
-    Nmin::Int=5,
+    dt_max::Float64=10 * dt_initial,
+    dt_min::Float64=0.02 * dt_initial,
+    alpha0::Float64=0.25,
+    f_inc::Float64=1.1,
+    f_dec::Float64=0.5,
+    f_alpha::Float64=0.99,
+    Nmin::Int=20,
+    initialdelay::Bool=true,
+    halfstepback::Bool=true,
+    max_uphill::Int=2000,
 )
-    # Extract information from the state and parameters
-    positions = state.positions
-    forces = state.forces
-    images = state.images
-    neighbors = state.neighbors
+    (; positions, forces, images, neighbors) = state
     potential = params.potential
     N = length(positions)
-
-    # Initialize internal variables
-    α = alpha0
-    steps_since_neg = 0
-    dt = dt_initial
-    # The array that holds the information of the velocities
-    v = zero(forces)
-    # Degrees of freedom
     ndof = state.dimension * (N - 1.0)
     # Shortest distance between opposite faces of the box
     box_height = minimum(row -> 1 / norm(row), eachrow(inv(state.unitcell)))
+
+    α = alpha0
+    dt = dt_initial
+    v = zero(forces)
+    # Consecutive steps with P > 0 and with P ≤ 0
+    downhill = 0
+    uphill = 0
     steps_taken = max_steps
     reason = "step limit reached"
 
@@ -64,7 +84,6 @@ function fire_minimize!(
         update!(neighbors, positions, images)
         compute_forces!(state, potential)
         energy = state.energy
-
         F_norm = flat_norm(forces)
         if !(isfinite(energy) && isfinite(F_norm))
             (steps_taken, reason) = (step - 1, "the energy or a force is not finite")
@@ -72,41 +91,60 @@ function fire_minimize!(
         end
 
         if step % 100 == 0
-            print_fnorm = F_norm / sqrt(ndof)
-            print_energy = energy / N
-            @info "Step $(step): F_rms = $(print_fnorm), energy = $(print_energy)"
+            @info "Step $(step): F_rms = $(F_norm / sqrt(ndof)), energy = $(energy / N)"
         end
-
         if F_norm / sqrt(ndof) < tol
             build!(neighbors, positions, images)
             return energy, true
         end
 
+        # Power of the velocity that brought the system here, before this step's kick
+        P = sum(i -> dot(v[i], forces[i]), eachindex(v, forces))
+        if P > 0
+            downhill += 1
+            uphill = 0
+            if downhill > Nmin
+                dt = min(dt * f_inc, dt_max)
+                α *= f_alpha
+            end
+        else
+            downhill = 0
+            uphill += 1
+            if uphill > max_uphill
+                steps_taken = step - 1
+                reason = "P ≤ 0 for more than $(max_uphill) consecutive steps"
+                break
+            end
+            if !(initialdelay && step < Nmin)
+                # A decrease below dt_min is skipped, not clamped
+                if dt * f_dec >= dt_min
+                    dt *= f_dec
+                end
+                α = alpha0
+            end
+            if halfstepback && any(!iszero, v)
+                # Undo half of the uphill step, with the time step just set, and take the
+                # forces there
+                @inbounds for i in eachindex(positions, v)
+                    positions[i] -= (dt / 2) * v[i]
+                end
+                update!(neighbors, positions, images)
+                compute_forces!(state, potential)
+                F_norm = flat_norm(forces)
+            end
+            fill!(v, zero(eltype(v)))
+        end
+
+        # Semi-implicit Euler step, mixing the velocity with the force before the move
         @inbounds for i in eachindex(v, forces)
             v[i] += dt * forces[i]
         end
-
-        P = sum(i -> dot(v[i], forces[i]), eachindex(v, forces))
-
         v_norm = flat_norm(v)
         if v_norm > 0 && F_norm > 0
             scale = α * (v_norm / F_norm)
             @inbounds for i in eachindex(v, forces)
-                v[i] = (1.0 - α) * v[i] + scale * forces[i]
+                v[i] = (1 - α) * v[i] + scale * forces[i]
             end
-        end
-
-        if P > 0
-            steps_since_neg += 1
-            if steps_since_neg > Nmin
-                dt = min(dt * f_inc, dt_max)
-                α *= 0.99
-            end
-        else
-            dt = max(dt * f_dec, dt_initial)
-            fill!(v, zero(eltype(v)))
-            α = alpha0
-            steps_since_neg = 0
         end
 
         # Only a diverging run moves a particle across the box in one step. Stop before
