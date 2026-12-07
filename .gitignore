@@ -7,3 +7,6 @@ testing/
 
 # Julia files
 Manifest.toml
+
+# Papers and other references, kept locally
+references/
