@@ -126,4 +126,28 @@ const LINE_MINIMIZERS = (MD.cg_minimize!, MD.sd_minimize!)
             minimize!(state, params, mktempdir(), 3; method=:steepest)
         end
     end
+
+    @testset "FIRE stops when it diverges" begin
+        # The first step, dt² F, would carry particles across ~10¹¹ boxes: the image
+        # counters would overflow Int32 if the step were taken
+        (state, params, _) = lj_state(3; jitter=0.1, seed=7)
+        x0 = copy(state.positions)
+        (energy, converged) = @test_logs (:warn, r"after 0 steps \(diverging") MD.fire_minimize!(
+            state, params; dt_initial=1e5, dt_max=1e5
+        )
+        @test !converged
+        @test isfinite(energy)
+        # Stopped before the step, so the configuration is the starting one, wrapped
+        @test unwrapped_positions(state) ≈ x0
+
+        # Two particles on top of each other: the energy and forces are not finite
+        (positions, unitcell) = triangular_positions(8, 5)
+        positions[2] = positions[1]
+        (state, params) = make_state(positions, unitcell, LennardJones(; r_cut=2.5), 2.5)
+        (energy, converged) = @test_logs (:warn, r"not finite") MD.fire_minimize!(
+            state, params
+        )
+        @test !converged
+        @test all(x -> all(isfinite, x), state.positions)
+    end
 end

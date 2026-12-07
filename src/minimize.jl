@@ -11,6 +11,11 @@ flat_norm(x) = sqrt(sum(xi -> sum(abs2, xi), x))
 Minimize the potential energy in place with the Fast Inertial Relaxation Engine (FIRE).
 Converges when the root mean square force per degree of freedom drops below `tol`.
 
+Returns `converged = false` with a warning when it runs out of steps or diverges: when the
+energy or a force is not finite, or when the next step would move a particle farther than
+the box height (the shortest distance between opposite faces). It then stops before that
+step, so the positions stay finite. If it diverges, shorten `dt_initial` and `dt_max`.
+
 # Keyword arguments
 - `max_steps=10000`: maximum number of FIRE steps.
 - `tol=1e-6`: convergence tolerance for the root mean square force.
@@ -49,6 +54,10 @@ function fire_minimize!(
     v = zero(forces)
     # Degrees of freedom
     ndof = state.dimension * (N - 1.0)
+    # Shortest distance between opposite faces of the box
+    box_height = minimum(row -> 1 / norm(row), eachrow(inv(state.unitcell)))
+    steps_taken = max_steps
+    reason = "step limit reached"
 
     build!(neighbors, positions, images)
     for step in 1:max_steps
@@ -57,6 +66,10 @@ function fire_minimize!(
         energy = state.energy
 
         F_norm = flat_norm(forces)
+        if !(isfinite(energy) && isfinite(F_norm))
+            (steps_taken, reason) = (step - 1, "the energy or a force is not finite")
+            break
+        end
 
         if step % 100 == 0
             print_fnorm = F_norm / sqrt(ndof)
@@ -96,6 +109,17 @@ function fire_minimize!(
             steps_since_neg = 0
         end
 
+        # Only a diverging run moves a particle across the box in one step. Stop before
+        # it, while wrapping the positions cannot overflow the Int32 image counters.
+        Δx_max = dt * sqrt(maximum(vi -> sum(abs2, vi), v))
+        if !(Δx_max <= box_height)
+            steps_taken = step - 1
+            reason =
+                "diverging: the next step would move a particle by $(Δx_max), " *
+                "more than the box height $(box_height)"
+            break
+        end
+
         @inbounds for i in eachindex(positions, v)
             positions[i] += dt * v[i]
         end
@@ -104,9 +128,9 @@ function fire_minimize!(
     update!(neighbors, positions, images)
     compute_forces!(state, potential)
     build!(neighbors, positions, images)
-    F_norm = flat_norm(forces) / sqrt(ndof)
+    F_rms = flat_norm(forces) / sqrt(ndof)
 
-    @warn "FIRE did not converge after $(max_steps) steps; final F_norm = $(F_norm)"
+    @warn "FIRE did not converge after $(steps_taken) steps ($(reason)); final F_rms = $(F_rms)"
 
     return state.energy, false
 end

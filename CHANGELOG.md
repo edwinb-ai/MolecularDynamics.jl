@@ -3,6 +3,16 @@
 Notable changes between versions of MolecularDynamics.jl. Versions follow semantic
 versioning; while the version is below 1.0, a minor version (0.x) may break the API.
 
+## [Unreleased]
+
+### Fixed
+
+- `fire_minimize!`, and `minimize!` with `method=:FIRE`, no longer throw an `InexactError`
+  when FIRE diverges. They stop before a step that would move a particle farther than the
+  box height, or as soon as the energy or a force is not finite, and return
+  `(energy, false)` with a warning, as when they run out of steps. The warning now also
+  gives the reason and reports `F_rms`, like the CG and SD warnings.
+
 ## [0.11.0] - 2026-12-07
 
 ### Changed
